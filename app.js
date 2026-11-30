@@ -11,6 +11,7 @@ let imageVersion;
 let imageUrl;
 let isSpectator = false;
 let uploaded = false;
+let spectatorFinished = false;
 let peerId;
 let cuePending = false;
 let cueTimer;
@@ -29,9 +30,9 @@ function finishMagician() {
 }
 
 async function volumePressed() {
-  if (!home.hidden || cuePending) return;
+  if (cuePending) return;
   if (isSpectator) {
-    if (!uploaded) return;
+    if (!uploaded || spectatorFinished) return;
     if (!peerId) {
       status.textContent = 'Photo sent. Waiting for the magician’s Aura connection…';
       return;
@@ -44,10 +45,10 @@ async function volumePressed() {
       status.textContent = 'Could not reach the magician. Press a volume button again.';
       return;
     }
-    showHomeScreen();
+    spectatorFinished = true;
     return;
   }
-  if (received.hidden) return;
+  if (!home.hidden || received.hidden) return;
   if (!peerId) {
     showHomeScreen();
     return;
@@ -80,7 +81,7 @@ async function startVolumeCue(capabilities) {
   aura.on('peer.message', ({ from, kind, data }) => {
     if (!peerId || from !== peerId || kind !== 'json') return;
     if (isSpectator && uploaded && data?.type === 'finish-spectator') {
-      showHomeScreen();
+      spectatorFinished = true;
       void aura.peer.send({ type: 'spectator-finished' }, { to: from }).catch(() => {});
     } else if (!isSpectator && data?.type === 'spectator-finished') {
       clearTimeout(cueTimer);
@@ -93,7 +94,7 @@ async function startVolumeCue(capabilities) {
     await aura.peer.host(options);
     return;
   }
-  while (home.hidden) {
+  while (!spectatorFinished) {
     if (!peerId) {
       try {
         const host = await aura.peer.join({ ...options, timeout: 15 });
@@ -173,7 +174,7 @@ async function uploadPhoto() {
     }
 
     uploaded = true;
-    status.textContent = 'Photo sent.';
+    showHomeScreen();
   } catch (error) {
     status.textContent = error instanceof TypeError
       ? 'Could not reach the upload server. Choose the photo again to retry.'
