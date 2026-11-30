@@ -21,17 +21,19 @@ async function pasteImage(readImage) {
     }
 
     status.textContent = 'Sending image…';
-    const screen = new Image();
-    screen.src = './homescreen.jpg';
-    await screen.decode();
-
     const body = new FormData();
     const extension = image.type === 'image/jpeg' ? 'jpg' : image.type.slice(6).split('+')[0];
     body.append('image', image, image.name || `clipboard.${extension}`);
     const response = await fetch(endpoint, { method: 'POST', body, credentials: 'omit' });
-    if (!response.ok) throw new Error(`Server returned HTTP ${response.status}.`);
+    const result = response.headers.get('content-type')?.includes('application/json')
+      ? await response.json().catch(() => null)
+      : null;
+    if (!response.ok || result?.success === false || result?.error) {
+      const detail = typeof result?.error === 'string' ? result.error : result?.message;
+      throw new Error(detail || `Server returned HTTP ${response.status}.`);
+    }
 
-    home.src = screen.src;
+    home.src = './homescreen.jpg';
     document.querySelector('#gate').hidden = true;
     home.hidden = false;
     home.focus();
