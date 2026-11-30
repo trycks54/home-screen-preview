@@ -1,10 +1,9 @@
 const aura = window.Aura;
 const pair = document.querySelector('#pair');
-const room = document.querySelector('#room');
-const roomCode = document.querySelector('#room-code');
 const paste = document.querySelector('#paste');
 const status = document.querySelector('#status');
 const received = document.querySelector('#received');
+const room = 'trycks54-home-screen-preview';
 const chunkSize = 8192;
 const maxImageSize = 10 * 1024 * 1024;
 let role;
@@ -21,25 +20,25 @@ function updateConnection(id) {
     : 'Disconnected. Keep both phones nearby and reload to pair again.';
 }
 
-async function connect(nextRole, code) {
+async function connect(nextRole) {
+  if (role) return;
   pair.hidden = true;
   role = nextRole;
   status.textContent = 'Connecting…';
   try {
-    const options = { room: `home-preview-${code.toLowerCase()}`, name: nextRole === 'receiver' ? 'Receiver' : 'Sender' };
+    const options = { room, name: nextRole === 'receiver' ? 'Receiver' : 'Sender' };
     if (nextRole === 'receiver') {
-      roomCode.textContent = code;
-      roomCode.hidden = false;
       await aura.peer.host(options);
-      if (!peerId) status.textContent = 'Enter this Aura code on the sending iPhone.';
+      if (!peerId) status.textContent = 'Waiting for a nearby sending iPhone…';
     } else {
+      status.textContent = 'Looking for a nearby receiving iPhone…';
       const host = await aura.peer.join({ ...options, timeout: 20 });
       updateConnection(host.id);
     }
   } catch (error) {
     await aura.peer.leave().catch(() => {});
     role = peerId = undefined;
-    roomCode.hidden = paste.hidden = true;
+    paste.hidden = true;
     pair.hidden = false;
     status.textContent = error.message || 'Could not connect. Check Bluetooth and try again.';
   }
@@ -158,20 +157,8 @@ async function start() {
     });
   });
 
-  document.querySelector('#receive').addEventListener('click', () => {
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), value => alphabet[value % alphabet.length]).join('');
-    void connect('receiver', code);
-  });
-  pair.addEventListener('submit', event => {
-    event.preventDefault();
-    const code = room.value.trim().toUpperCase();
-    if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) {
-      status.textContent = 'Enter the eight-character code from the receiving iPhone.';
-      return;
-    }
-    void connect('sender', code);
-  });
+  document.querySelector('#receive').addEventListener('click', () => connect('receiver'));
+  document.querySelector('#send').addEventListener('click', () => connect('sender'));
   paste.addEventListener('click', () => sendImage(async () => {
     try {
       for (const item of await navigator.clipboard.read()) {
