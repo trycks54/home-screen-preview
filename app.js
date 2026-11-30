@@ -29,23 +29,24 @@ function finishMagician() {
   if (!received.hidden) showHomeScreen();
 }
 
+async function finishSpectator() {
+  if (!uploaded || spectatorFinished || cuePending) return;
+  cuePending = true;
+  home.classList.add('glitch');
+  await new Promise(resolve => setTimeout(resolve, 620));
+  home.classList.remove('glitch');
+  try {
+    if (peerId) await aura.peer.send({ type: 'spectator-finished' }, { to: peerId });
+    spectatorFinished = true;
+  } finally {
+    cuePending = false;
+  }
+}
+
 async function volumePressed() {
   if (cuePending) return;
   if (isSpectator) {
-    if (!uploaded || spectatorFinished) return;
-    if (!peerId) {
-      status.textContent = 'Photo sent. Waiting for the magician’s Aura connection…';
-      return;
-    }
-    cuePending = true;
-    try {
-      await aura.peer.send({ type: 'spectator-finished' }, { to: peerId });
-    } catch {
-      cuePending = false;
-      status.textContent = 'Could not reach the magician. Press a volume button again.';
-      return;
-    }
-    spectatorFinished = true;
+    await finishSpectator().catch(() => {});
     return;
   }
   if (!home.hidden || received.hidden) return;
@@ -80,9 +81,8 @@ async function startVolumeCue(capabilities) {
   });
   aura.on('peer.message', ({ from, kind, data }) => {
     if (!peerId || from !== peerId || kind !== 'json') return;
-    if (isSpectator && uploaded && data?.type === 'finish-spectator') {
-      spectatorFinished = true;
-      void aura.peer.send({ type: 'spectator-finished' }, { to: from }).catch(() => {});
+    if (isSpectator && data?.type === 'finish-spectator') {
+      void finishSpectator().catch(() => {});
     } else if (!isSpectator && data?.type === 'spectator-finished') {
       clearTimeout(cueTimer);
       finishMagician();
