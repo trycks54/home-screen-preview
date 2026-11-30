@@ -27,14 +27,13 @@
     #home { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
     [hidden] { display: none !important; }
   </style>
-  <script src="./app.js?v=photo-picker" defer></script>
+  <script src="./app.js?v=paste-button" defer></script>
 </head>
 <body>
   <main id="gate">
     <section>
-      <p id="photo-help">The photo you choose will be sent to <strong>api.svenweb.cc</strong> to open the home screen.</p>
-      <button id="choose-photo" type="button" aria-describedby="photo-help">Choose photo or screenshot</button>
-      <input id="photo" type="file" accept="image/*" hidden>
+      <button id="paste" type="button" aria-description="Sends the clipboard image to api.svenweb.cc"
+        title="Sends the clipboard image to api.svenweb.cc">Paste and upload</button>
       <p id="status" role="status"></p>
     </section>
   </main>
