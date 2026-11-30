@@ -1,5 +1,6 @@
 const endpoint = 'https://api.svenweb.cc/api/images/uploaded?link_id=RMT';
 const paste = document.querySelector('#paste');
+const pasteArea = document.querySelector('#paste-area');
 const status = document.querySelector('#status');
 const home = document.querySelector('#home');
 
@@ -13,7 +14,7 @@ async function pasteImage(readImage) {
     try {
       image = await readImage();
     } catch {
-      status.textContent = 'Use Ctrl+V or ⌘+V to paste an image.';
+      status.textContent = 'Touch and hold the paste area, then tap Paste. With a keyboard, use Ctrl+V or ⌘+V.';
       return;
     }
     if (!image?.size) {
@@ -53,7 +54,12 @@ paste.addEventListener('click', () => pasteImage(async () => {
 }));
 
 document.addEventListener('paste', event => {
-  const files = Array.from(event.clipboardData?.files ?? []);
+  const clipboard = event.clipboardData;
+  const image = Array.from(clipboard?.files ?? []).find(file => file.type.startsWith('image/'))
+    ?? Array.from(clipboard?.items ?? [])
+      .find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
   event.preventDefault();
-  void pasteImage(() => files.find(file => file.type.startsWith('image/')));
+  void pasteImage(() => image);
 });
+
+pasteArea.addEventListener('beforeinput', event => event.preventDefault());

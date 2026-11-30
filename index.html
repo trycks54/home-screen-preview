@@ -2,18 +2,28 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <title>Home Screen Preview</title>
   <style>
     :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #111216; color: #f4f4f8; }
     * { box-sizing: border-box; }
     body { margin: 0; }
-    main { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+    main {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+        max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+    }
     section { width: min(100%, 360px); text-align: center; }
     p { color: #c4c7d2; line-height: 1.5; }
     button { width: 100%; padding: 13px 16px; border: 0; border-radius: 12px; font: inherit; font-weight: 700; background: #b9c7ff; color: #121832; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }
+    #paste-area { margin-top: 12px; min-height: 52px; padding: 14px; border: 1px dashed #777c91; border-radius: 12px; }
+    #paste-area:empty::before { content: 'Touch and hold here, then tap Paste'; color: #c4c7d2; pointer-events: none; }
     #status { overflow-wrap: anywhere; }
     #status:empty { display: none; }
     #home { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
@@ -26,6 +36,8 @@
     <section>
       <p id="paste-help">Paste an image to send it to <strong>api.svenweb.cc</strong> and open the home screen.</p>
       <button id="paste" type="button" aria-describedby="paste-help">Paste from clipboard</button>
+      <div id="paste-area" contenteditable="true" inputmode="none" spellcheck="false"
+        role="textbox" aria-label="Paste image here" aria-describedby="paste-help"></div>
       <p id="status" role="status"></p>
     </section>
   </main>
