@@ -4,6 +4,8 @@ const photo = document.querySelector('#photo');
 const status = document.querySelector('#status');
 const home = document.querySelector('#home');
 const received = document.querySelector('#received');
+const enableSound = document.querySelector('#enable-sound');
+const AudioContext = window.AudioContext || window.webkitAudioContext;
 const readOptions = { cache: 'no-store', credentials: 'omit' };
 const aura = window.Aura;
 const cueRoom = 'hsp-rmt-cue';
@@ -16,6 +18,51 @@ let spectatorFinished = false;
 let peerId;
 let cuePending = false;
 let cueTimer;
+let magicianCueReady = false;
+let magicianGlitchStarted = false;
+let audioContext;
+
+async function prepareSound() {
+  if (!AudioContext) return;
+  try {
+    audioContext ??= new AudioContext();
+    await audioContext.resume();
+    if (audioContext.state === 'running') enableSound.hidden = true;
+  } catch {
+    // The visual effect remains available if audio cannot be enabled.
+  }
+}
+
+function playStatic() {
+  if (audioContext?.state !== 'running') return;
+  const duration = 0.45;
+  const buffer = audioContext.createBuffer(1, Math.round(audioContext.sampleRate * duration), audioContext.sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) {
+    samples[i] = (Math.random() * 2 - 1) * (i < samples.length / 3 ? 1 : 0.55);
+  }
+  const source = audioContext.createBufferSource();
+  const gain = audioContext.createGain();
+  const now = audioContext.currentTime;
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(0.12, now + 0.02);
+  gain.gain.linearRampToValueAtTime(0, now + duration);
+  source.buffer = buffer;
+  source.connect(gain);
+  gain.connect(audioContext.destination);
+  source.start(now);
+}
+
+async function playGlitch(image) {
+  image.classList.add('glitch');
+  try {
+    playStatic();
+  } catch {
+    // A device audio interruption should not block the image switch.
+  }
+  await new Promise(resolve => setTimeout(resolve, 620));
+  image.classList.remove('glitch');
+}
 
 function showHomeScreen() {
   if (!home.hidden) return;
@@ -25,9 +72,15 @@ function showHomeScreen() {
   home.focus();
 }
 
-function finishMagician() {
+async function finishMagician() {
   cuePending = true;
-  if (!received.hidden) showHomeScreen();
+  magicianCueReady = true;
+  if (received.hidden || magicianGlitchStarted || !home.hidden) return;
+  clearTimeout(cueTimer);
+  magicianGlitchStarted = true;
+  await playGlitch(received);
+  enableSound.hidden = true;
+  showHomeScreen();
 }
 
 async function finishSpectator() {
@@ -35,9 +88,7 @@ async function finishSpectator() {
   cuePending = true;
   try {
     if (peerId) await aura.peer.send({ type: 'spectator-finished' }, { to: peerId });
-    home.classList.add('glitch');
-    await new Promise(resolve => setTimeout(resolve, 620));
-    home.classList.remove('glitch');
+    await playGlitch(home);
     home.src = uploadedPhotoUrl;
     home.alt = 'Photo uploaded from this iPhone';
     spectatorFinished = true;
@@ -54,15 +105,15 @@ async function volumePressed() {
   }
   if (!home.hidden || received.hidden) return;
   if (!peerId) {
-    showHomeScreen();
+    await finishMagician();
     return;
   }
   cuePending = true;
   try {
     await aura.peer.send({ type: 'finish-spectator' }, { to: peerId });
-    if (home.hidden) cueTimer = setTimeout(showHomeScreen, 1500);
+    if (!magicianGlitchStarted) cueTimer = setTimeout(finishMagician, 1500);
   } catch {
-    showHomeScreen();
+    await finishMagician();
   }
 }
 
@@ -88,7 +139,7 @@ async function startVolumeCue(capabilities) {
       void finishSpectator().catch(() => {});
     } else if (!isSpectator && data?.type === 'spectator-finished') {
       clearTimeout(cueTimer);
-      finishMagician();
+      void finishMagician();
     }
   });
 
@@ -118,7 +169,7 @@ function storedVersion(response) {
 }
 
 async function checkForImage() {
-  if (!home.hidden) return;
+  if (!home.hidden || magicianGlitchStarted) return;
   try {
     const head = await fetch(endpoint, { ...readOptions, method: 'HEAD' });
     if (head.status === 404) {
@@ -138,18 +189,20 @@ async function checkForImage() {
     if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
       throw new Error('The endpoint did not return an image.');
     }
-    const nextUrl = URL.createObjectURL(await response.blob());
+    const image = await response.blob();
+    if (magicianGlitchStarted) return;
+    const nextUrl = URL.createObjectURL(image);
     received.src = nextUrl;
     received.hidden = false;
     if (imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl = nextUrl;
     imageVersion = storedVersion(response);
-    if (cuePending) showHomeScreen();
+    if (magicianCueReady) void finishMagician();
     status.textContent = 'Ready to receive the next image.';
   } catch {
     status.textContent = 'Could not check for images. Retrying…';
   } finally {
-    if (home.hidden) setTimeout(checkForImage, 1500);
+    if (home.hidden && !magicianGlitchStarted) setTimeout(checkForImage, 1500);
   }
 }
 
@@ -201,9 +254,14 @@ async function start() {
 
   if (isSpectator) {
     upload.hidden = false;
-    upload.addEventListener('click', () => photo.click());
+    upload.addEventListener('click', () => {
+      void prepareSound();
+      photo.click();
+    });
     photo.addEventListener('change', uploadPhoto);
   } else {
+    enableSound.hidden = !AudioContext;
+    enableSound.addEventListener('click', prepareSound);
     status.textContent = 'Waiting for an image…';
     void checkForImage();
   }
