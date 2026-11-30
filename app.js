@@ -32,11 +32,11 @@ function finishMagician() {
 async function finishSpectator() {
   if (!uploaded || spectatorFinished || cuePending) return;
   cuePending = true;
-  home.classList.add('glitch');
-  await new Promise(resolve => setTimeout(resolve, 620));
-  home.classList.remove('glitch');
   try {
     if (peerId) await aura.peer.send({ type: 'spectator-finished' }, { to: peerId });
+    home.classList.add('glitch');
+    await new Promise(resolve => setTimeout(resolve, 620));
+    home.classList.remove('glitch');
     spectatorFinished = true;
   } finally {
     cuePending = false;
