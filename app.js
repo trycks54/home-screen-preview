@@ -4,8 +4,9 @@ const paste = document.querySelector('#paste');
 const status = document.querySelector('#status');
 const received = document.querySelector('#received');
 const room = 'trycks54-home-screen-preview';
-const chunkSize = 8192;
+const chunkSize = 24 * 1024;
 const maxImageSize = 10 * 1024 * 1024;
+const targetImageSize = 96 * 1024;
 let role;
 let peerId;
 let incoming;
@@ -93,17 +94,56 @@ async function receiveMessage({ from, kind, data }) {
   await aura.peer.send({ type: 'image-received', id: image.id }, { to: from });
 }
 
+async function prepareImage(image) {
+  if (image.size <= targetImageSize) return image;
+  const sourceUrl = URL.createObjectURL(image);
+  try {
+    const source = new Image();
+    source.src = sourceUrl;
+    await source.decode();
+
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) return image;
+    const longestEdge = Math.max(source.naturalWidth, source.naturalHeight);
+    let smallest = image;
+    for (const { edge, quality } of [
+      { edge: 1440, quality: 0.82 },
+      { edge: 1200, quality: 0.76 },
+      { edge: 1000, quality: 0.7 },
+    ]) {
+      const scale = Math.min(1, edge / longestEdge);
+      canvas.width = Math.max(1, Math.round(source.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(source.naturalHeight * scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const encoded = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (encoded?.size && encoded.size < smallest.size) smallest = encoded;
+      if (smallest.size <= targetImageSize) break;
+    }
+    return smallest;
+  } catch {
+    return image;
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
+
 async function sendImage(readImage) {
   if (paste.disabled || role !== 'sender' || !peerId) return;
   paste.disabled = true;
   try {
-    const image = await readImage();
-    if (!image?.size) throw new Error('Copy a photo or screenshot first, then tap Paste and send.');
-    if (!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/.test(image.type)) throw new Error('Copy a photo or screenshot in a supported image format.');
-    if (image.size > maxImageSize) throw new Error('Choose an image smaller than 10 MB.');
-    const id = crypto.randomUUID();
+    const original = await readImage();
+    if (!original?.size) throw new Error('Copy a photo or screenshot first, then tap Paste and send.');
+    if (!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/.test(original.type)) throw new Error('Copy a photo or screenshot in a supported image format.');
     const target = { to: peerId };
-    status.textContent = 'Sending image…';
+    status.textContent = 'Preparing image…';
+    const image = await prepareImage(original);
+    if (image.size > maxImageSize) throw new Error('Choose an image smaller than 10 MB.');
+    if (!target.to || peerId !== target.to) throw new Error('The receiving iPhone disconnected.');
+    const id = crypto.randomUUID();
+    status.textContent = `Sending image (${Math.ceil(image.size / 1024)} KB)…`;
     await aura.peer.send({ type: 'image-start', id, size: image.size, mime: image.type }, target);
     for (let offset = 0; offset < image.size; offset += chunkSize) {
       const bytes = new Uint8Array(await image.slice(offset, offset + chunkSize).arrayBuffer());
