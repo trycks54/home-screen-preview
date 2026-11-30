@@ -11,6 +11,7 @@ let imageVersion;
 let imageUrl;
 let isSpectator = false;
 let uploaded = false;
+let uploadedPhotoUrl;
 let spectatorFinished = false;
 let peerId;
 let cuePending = false;
@@ -37,6 +38,8 @@ async function finishSpectator() {
     home.classList.add('glitch');
     await new Promise(resolve => setTimeout(resolve, 620));
     home.classList.remove('glitch');
+    home.src = uploadedPhotoUrl;
+    home.alt = 'Photo uploaded from this iPhone';
     spectatorFinished = true;
   } finally {
     cuePending = false;
@@ -173,6 +176,7 @@ async function uploadPhoto() {
       throw new Error(detail || `Server returned HTTP ${response.status}.`);
     }
 
+    uploadedPhotoUrl = URL.createObjectURL(image);
     uploaded = true;
     showHomeScreen();
   } catch (error) {
