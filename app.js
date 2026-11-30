@@ -5,8 +5,106 @@ const status = document.querySelector('#status');
 const home = document.querySelector('#home');
 const received = document.querySelector('#received');
 const readOptions = { cache: 'no-store', credentials: 'omit' };
+const aura = window.Aura;
+const cueRoom = 'hsp-rmt-cue';
 let imageVersion;
 let imageUrl;
+let isSpectator = false;
+let uploaded = false;
+let peerId;
+let cuePending = false;
+let cueTimer;
+
+function showHomeScreen() {
+  if (!home.hidden) return;
+  home.src = './homescreen.jpg';
+  document.querySelector('#gate').hidden = true;
+  home.hidden = false;
+  home.focus();
+}
+
+function finishMagician() {
+  cuePending = true;
+  if (!received.hidden) showHomeScreen();
+}
+
+async function volumePressed() {
+  if (!home.hidden || cuePending) return;
+  if (isSpectator) {
+    if (!uploaded) return;
+    if (!peerId) {
+      status.textContent = 'Photo sent. Waiting for the magician’s Aura connection…';
+      return;
+    }
+    cuePending = true;
+    try {
+      await aura.peer.send({ type: 'spectator-finished' }, { to: peerId });
+    } catch {
+      cuePending = false;
+      status.textContent = 'Could not reach the magician. Press a volume button again.';
+      return;
+    }
+    showHomeScreen();
+    return;
+  }
+  if (received.hidden) return;
+  if (!peerId) {
+    showHomeScreen();
+    return;
+  }
+  cuePending = true;
+  try {
+    await aura.peer.send({ type: 'finish-spectator' }, { to: peerId });
+    if (home.hidden) cueTimer = setTimeout(showHomeScreen, 1500);
+  } catch {
+    showHomeScreen();
+  }
+}
+
+async function startVolumeCue(capabilities) {
+  if (!capabilities?.volumeButtons || !aura?.volumeButtons?.start) return;
+  try {
+    await aura.volumeButtons.start({ keepVolume: !capabilities.appClip });
+  } catch {
+    return;
+  }
+  aura.on('volumeButton', ({ button }) => {
+    if (button === 'up' || button === 'down') void volumePressed();
+  });
+  if (!capabilities.peer) return;
+
+  aura.on('peer.connected', ({ id }) => { peerId ??= id; });
+  aura.on('peer.disconnected', ({ id }) => {
+    if (id === peerId) peerId = undefined;
+  });
+  aura.on('peer.message', ({ from, kind, data }) => {
+    if (!peerId || from !== peerId || kind !== 'json') return;
+    if (isSpectator && uploaded && data?.type === 'finish-spectator') {
+      showHomeScreen();
+      void aura.peer.send({ type: 'spectator-finished' }, { to: from }).catch(() => {});
+    } else if (!isSpectator && data?.type === 'spectator-finished') {
+      clearTimeout(cueTimer);
+      finishMagician();
+    }
+  });
+
+  const options = { room: cueRoom, name: isSpectator ? 'Spectator' : 'Magician' };
+  if (!isSpectator) {
+    await aura.peer.host(options);
+    return;
+  }
+  while (home.hidden) {
+    if (!peerId) {
+      try {
+        const host = await aura.peer.join({ ...options, timeout: 15 });
+        peerId ??= host.id;
+      } catch {
+        // The magician may open the page later.
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
 
 function storedVersion(response) {
   return response.headers.get('etag') ?? [
@@ -16,6 +114,7 @@ function storedVersion(response) {
 }
 
 async function checkForImage() {
+  if (!home.hidden) return;
   try {
     const head = await fetch(endpoint, { ...readOptions, method: 'HEAD' });
     if (head.status === 404) {
@@ -41,11 +140,12 @@ async function checkForImage() {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl = nextUrl;
     imageVersion = storedVersion(response);
+    if (cuePending) showHomeScreen();
     status.textContent = 'Ready to receive the next image.';
   } catch {
     status.textContent = 'Could not check for images. Retrying…';
   } finally {
-    setTimeout(checkForImage, 1500);
+    if (home.hidden) setTimeout(checkForImage, 1500);
   }
 }
 
@@ -72,10 +172,8 @@ async function uploadPhoto() {
       throw new Error(detail || `Server returned HTTP ${response.status}.`);
     }
 
-    home.src = './homescreen.jpg';
-    document.querySelector('#gate').hidden = true;
-    home.hidden = false;
-    home.focus();
+    uploaded = true;
+    status.textContent = 'Photo sent.';
   } catch (error) {
     status.textContent = error instanceof TypeError
       ? 'Could not reach the upload server. Choose the photo again to retry.'
@@ -87,15 +185,14 @@ async function uploadPhoto() {
 
 async function start() {
   const role = new URLSearchParams(location.search).get('role');
-  let isSpectator = role === 'spectator';
-  if (!isSpectator && role !== 'magician' && window.Aura) {
-    try {
-      const capabilities = await window.Aura.capabilities();
-      isSpectator = capabilities.appClip === true;
-    } catch {
-      // A normal web page can receive images even when the Aura bridge is unavailable.
-    }
+  let capabilities;
+  try {
+    capabilities = await aura?.capabilities();
+  } catch {
+    // Uploading and polling also work outside the Aura bridge.
   }
+  isSpectator = role === 'spectator' || (role !== 'magician' && capabilities?.appClip === true);
+  void startVolumeCue(capabilities).catch(() => {});
 
   if (isSpectator) {
     upload.hidden = false;
