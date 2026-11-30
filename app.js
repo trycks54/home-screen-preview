@@ -3,6 +3,14 @@ const paste = document.querySelector('#paste');
 const status = document.querySelector('#status');
 const home = document.querySelector('#home');
 
+async function storedImageVersion() {
+  const response = await fetch(endpoint, { method: 'HEAD', cache: 'no-store', credentials: 'omit' });
+  if (response.status === 404) return 'missing';
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) return null;
+  const modified = response.headers.get('last-modified');
+  return modified ? `${modified}:${response.headers.get('content-length')}` : null;
+}
+
 async function pasteImage(readImage) {
   if (paste.disabled || !home.hidden) return;
   paste.disabled = true;
@@ -21,6 +29,7 @@ async function pasteImage(readImage) {
     }
 
     status.textContent = 'Sending image…';
+    const previousVersion = await storedImageVersion().catch(() => null);
     const body = new FormData();
     const extension = image.type === 'image/jpeg' ? 'jpg' : image.type.slice(6).split('+')[0];
     body.append('image', image, image.name || `clipboard.${extension}`);
@@ -31,6 +40,15 @@ async function pasteImage(readImage) {
     if (!response.ok || result?.success === false || result?.error) {
       const detail = typeof result?.error === 'string' ? result.error : result?.message;
       throw new Error(detail || `Server returned HTTP ${response.status}.`);
+    }
+
+    status.textContent = 'Checking saved image…';
+    const savedVersion = await storedImageVersion().catch(() => null);
+    if (!previousVersion || !savedVersion || savedVersion === 'missing') {
+      throw new Error('The API accepted the upload, but the saved image could not be verified.');
+    }
+    if (savedVersion === previousVersion) {
+      throw new Error('The API accepted the upload, but the stored image did not change.');
     }
 
     home.src = './homescreen.jpg';
