@@ -1,81 +1,197 @@
-const endpoint = 'https://api.svenweb.cc/api/images/uploaded?link_id=RMT';
+const aura = window.Aura;
+const pair = document.querySelector('#pair');
+const room = document.querySelector('#room');
+const roomCode = document.querySelector('#room-code');
 const paste = document.querySelector('#paste');
 const status = document.querySelector('#status');
-const home = document.querySelector('#home');
+const received = document.querySelector('#received');
+const chunkSize = 8192;
+const maxImageSize = 10 * 1024 * 1024;
+let role;
+let peerId;
+let incoming;
+let receipt;
+let receivedUrl;
 
-async function storedImageVersion() {
-  const response = await fetch(endpoint, { method: 'HEAD', cache: 'no-store', credentials: 'omit' });
-  if (response.status === 404) return 'missing';
-  if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) return null;
-  const modified = response.headers.get('last-modified');
-  return modified ? `${modified}:${response.headers.get('content-length')}` : null;
+function updateConnection(id) {
+  peerId = id;
+  paste.hidden = role !== 'sender' || !id;
+  status.textContent = id
+    ? (role === 'receiver' ? 'Connected. Waiting for an image…' : '')
+    : 'Disconnected. Keep both phones nearby and reload to pair again.';
 }
 
-async function pasteImage(readImage) {
-  if (paste.disabled || !home.hidden) return;
-  paste.disabled = true;
-  status.textContent = '';
+async function connect(nextRole, code) {
+  pair.hidden = true;
+  role = nextRole;
+  status.textContent = 'Connecting…';
   try {
-    let image;
-    try {
-      image = await readImage();
-    } catch {
-      status.textContent = 'Allow Safari to paste when prompted, then try again. With a keyboard, use Ctrl+V or ⌘+V.';
-      return;
+    const options = { room: `home-preview-${code.toLowerCase()}`, name: nextRole === 'receiver' ? 'Receiver' : 'Sender' };
+    if (nextRole === 'receiver') {
+      roomCode.textContent = code;
+      roomCode.hidden = false;
+      await aura.peer.host(options);
+      if (!peerId) status.textContent = 'Enter this Aura code on the sending iPhone.';
+    } else {
+      const host = await aura.peer.join({ ...options, timeout: 20 });
+      updateConnection(host.id);
     }
-    if (!image?.size) {
-      status.textContent = 'Copy a photo or screenshot first, then try again.';
-      return;
-    }
+  } catch (error) {
+    await aura.peer.leave().catch(() => {});
+    role = peerId = undefined;
+    roomCode.hidden = paste.hidden = true;
+    pair.hidden = false;
+    status.textContent = error.message || 'Could not connect. Check Bluetooth and try again.';
+  }
+}
 
+async function receiveMessage({ from, kind, data }) {
+  if (from !== peerId) return;
+  if (role === 'sender') {
+    if (kind === 'json' && data?.type === 'image-received' && data.id === receipt?.id) receipt.resolve();
+    return;
+  }
+  if (kind === 'json' && data?.type === 'image-start') {
+    if (typeof data.id !== 'string' || typeof data.mime !== 'string' || !/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/.test(data.mime)
+      || !Number.isInteger(data.size) || data.size < 1 || data.size > maxImageSize) return;
+    incoming = { id: data.id, mime: data.mime, bytes: new Uint8Array(data.size), offset: 0 };
+    status.textContent = 'Receiving image…';
+    return;
+  }
+  if (!incoming) return;
+  if (kind === 'binary') {
+    if (!ArrayBuffer.isView(data) || !data.byteLength || incoming.offset + data.byteLength > incoming.bytes.length) {
+      incoming = undefined;
+      status.textContent = 'The incoming image was incomplete.';
+      return;
+    }
+    incoming.bytes.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), incoming.offset);
+    incoming.offset += data.byteLength;
+    return;
+  }
+  if (kind !== 'json' || data?.type !== 'image-end' || data.id !== incoming.id) return;
+  const image = incoming;
+  incoming = undefined;
+  if (image.offset !== image.bytes.length) {
+    status.textContent = 'The incoming image was incomplete.';
+    return;
+  }
+  const nextUrl = URL.createObjectURL(new Blob([image.bytes], { type: image.mime }));
+  const preview = new Image();
+  preview.src = nextUrl;
+  try {
+    await preview.decode();
+  } catch {
+    URL.revokeObjectURL(nextUrl);
+    status.textContent = 'This iPhone could not display the received image.';
+    return;
+  }
+  if (receivedUrl) URL.revokeObjectURL(receivedUrl);
+  receivedUrl = nextUrl;
+  received.src = nextUrl;
+  received.hidden = false;
+  status.textContent = 'Image received.';
+  await aura.peer.send({ type: 'image-received', id: image.id }, { to: from });
+}
+
+async function sendImage(readImage) {
+  if (paste.disabled || role !== 'sender' || !peerId) return;
+  paste.disabled = true;
+  try {
+    const image = await readImage();
+    if (!image?.size) throw new Error('Copy a photo or screenshot first, then tap Paste and send.');
+    if (!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/.test(image.type)) throw new Error('Copy a photo or screenshot in a supported image format.');
+    if (image.size > maxImageSize) throw new Error('Choose an image smaller than 10 MB.');
+    const id = crypto.randomUUID();
+    const target = { to: peerId };
     status.textContent = 'Sending image…';
-    const previousVersion = await storedImageVersion().catch(() => null);
-    const body = new FormData();
-    const extension = image.type === 'image/jpeg' ? 'jpg' : image.type.slice(6).split('+')[0];
-    body.append('image', image, image.name || `clipboard.${extension}`);
-    const response = await fetch(endpoint, { method: 'POST', body, credentials: 'omit' });
-    const result = response.headers.get('content-type')?.includes('application/json')
-      ? await response.json().catch(() => null)
-      : null;
-    if (!response.ok || result?.success === false || result?.error) {
-      const detail = typeof result?.error === 'string' ? result.error : result?.message;
-      throw new Error(detail || `Server returned HTTP ${response.status}.`);
+    await aura.peer.send({ type: 'image-start', id, size: image.size, mime: image.type }, target);
+    for (let offset = 0; offset < image.size; offset += chunkSize) {
+      const bytes = new Uint8Array(await image.slice(offset, offset + chunkSize).arrayBuffer());
+      await aura.peer.send(bytes, target);
+      status.textContent = `Sending image… ${Math.min(100, Math.floor((offset + bytes.length) * 100 / image.size))}%`;
     }
-
-    status.textContent = 'Checking saved image…';
-    const savedVersion = await storedImageVersion().catch(() => null);
-    if (!previousVersion || !savedVersion || savedVersion === 'missing') {
-      throw new Error('The API accepted the upload, but the saved image could not be verified.');
+    let timer;
+    try {
+      await new Promise((resolve, reject) => {
+        receipt = { id, resolve, reject };
+        timer = setTimeout(() => reject(new Error('The receiving iPhone did not confirm the image.')), 30000);
+        aura.peer.send({ type: 'image-end', id }, target).catch(reject);
+      });
+    } finally {
+      clearTimeout(timer);
+      receipt = undefined;
     }
-    if (savedVersion === previousVersion) {
-      throw new Error('The API accepted the upload, but the stored image did not change.');
-    }
-
+    const home = document.querySelector('#home');
     home.src = './homescreen.jpg';
     document.querySelector('#gate').hidden = true;
     home.hidden = false;
     home.focus();
   } catch (error) {
-    status.textContent = error instanceof TypeError
-      ? 'Could not reach the upload server. Paste again to retry.'
-      : `Could not continue. ${error.message}`;
+    status.textContent = error.message || 'Could not send the image.';
   } finally {
     paste.disabled = false;
   }
 }
 
-paste.addEventListener('click', () => pasteImage(async () => {
-  for (const item of await navigator.clipboard.read()) {
-    const type = item.types.find(type => type.startsWith('image/'));
-    if (type) return item.getType(type);
+async function start() {
+  try {
+    if (!aura) throw new Error();
+    await aura.capabilities();
+  } catch {
+    status.textContent = 'Open this page in Aura Browser, add it to Aura bookmarks, then reload.';
+    return;
   }
-}));
 
-document.addEventListener('paste', event => {
-  const clipboard = event.clipboardData;
-  const image = Array.from(clipboard?.files ?? []).find(file => file.type.startsWith('image/'))
-    ?? Array.from(clipboard?.items ?? [])
-      .find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
-  event.preventDefault();
-  void pasteImage(() => image);
-});
+  aura.on('peer.connected', ({ id }) => {
+    if (role && !peerId) updateConnection(id);
+  });
+  aura.on('peer.disconnected', ({ id }) => {
+    if (id !== peerId) return;
+    incoming = undefined;
+    receipt?.reject(new Error('The receiving iPhone disconnected.'));
+    updateConnection(undefined);
+  });
+  aura.on('peer.message', message => {
+    receiveMessage(message).catch(() => {
+      status.textContent = 'Image received, but the sender could not be notified.';
+    });
+  });
+
+  document.querySelector('#receive').addEventListener('click', () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), value => alphabet[value % alphabet.length]).join('');
+    void connect('receiver', code);
+  });
+  pair.addEventListener('submit', event => {
+    event.preventDefault();
+    const code = room.value.trim().toUpperCase();
+    if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) {
+      status.textContent = 'Enter the eight-character code from the receiving iPhone.';
+      return;
+    }
+    void connect('sender', code);
+  });
+  paste.addEventListener('click', () => sendImage(async () => {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find(type => type.startsWith('image/'));
+        if (type) return item.getType(type);
+      }
+    } catch {
+      throw new Error('Allow Aura Browser to paste when prompted, then try again.');
+    }
+  }));
+  document.addEventListener('paste', event => {
+    if (paste.hidden) return;
+    const clipboard = event.clipboardData;
+    const image = Array.from(clipboard?.files ?? []).find(file => file.type.startsWith('image/'))
+      ?? Array.from(clipboard?.items ?? [])
+        .find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+    event.preventDefault();
+    void sendImage(() => image);
+  });
+  pair.hidden = false;
+}
+
+void start();
