@@ -22,22 +22,19 @@
     p { color: #c4c7d2; line-height: 1.5; }
     button { width: 100%; padding: 13px 16px; border: 0; border-radius: 12px; font: inherit; font-weight: 700; background: #b9c7ff; color: #121832; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }
-    #paste-area { margin-top: 12px; min-height: 52px; padding: 14px; border: 1px dashed #777c91; border-radius: 12px; }
-    #paste-area:empty::before { content: 'Touch and hold here, then tap Paste'; color: #c4c7d2; pointer-events: none; }
     #status { overflow-wrap: anywhere; }
     #status:empty { display: none; }
     #home { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
     [hidden] { display: none !important; }
   </style>
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=photo-picker" defer></script>
 </head>
 <body>
   <main id="gate">
     <section>
-      <p id="paste-help">Paste an image to send it to <strong>api.svenweb.cc</strong> and open the home screen.</p>
-      <button id="paste" type="button" aria-describedby="paste-help">Paste from clipboard</button>
-      <div id="paste-area" contenteditable="true" inputmode="none" spellcheck="false"
-        role="textbox" aria-label="Paste image here" aria-describedby="paste-help"></div>
+      <p id="photo-help">The photo you choose will be sent to <strong>api.svenweb.cc</strong> to open the home screen.</p>
+      <button id="choose-photo" type="button" aria-describedby="photo-help">Choose photo or screenshot</button>
+      <input id="photo" type="file" accept="image/*" hidden>
       <p id="status" role="status"></p>
     </section>
   </main>
